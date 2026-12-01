@@ -83,3 +83,21 @@ Actual sign-out and sign-in checks remain open. With **Reopen windows when
 logging back in** unchecked, verify that the enabled item launches to the menu
 bar with the panel closed and timer inactive. Disable the item and repeat to
 verify that macOS skips the app. See [issue #15](https://github.com/vitherain/still-working/issues/15).
+
+## Touch Bar (2026-12-01)
+
+An isolated build on a 13-inch M1 MacBook Pro running macOS 26.7.3 showed
+StillWorking’s controls in the Xcode 26.6 Touch Bar simulator after
+Option-clicking the menu bar icon. The non-activating panel alone left the
+other app’s Touch Bar in place.
+
+Starting a remembered 15-minute computer-only timer, switching display mode,
+and stopping from the panel updated the simulator’s status, countdown, and
+buttons. The system assertion stayed in place during the mode change and
+the display assertion appeared immediately. An AppKit action check verified
+remembered Start, live mode switching, expiry at the original deadline, and
+Stop through the actions registered on the Touch Bar items.
+
+Synthetic clicks in the simulator did not reach those actions. Direct input
+in the simulator and taps on the physical strip remain to be verified. See
+[issue #19](https://github.com/vitherain/still-working/issues/19).

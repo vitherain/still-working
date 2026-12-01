@@ -43,6 +43,13 @@ bar icon after you sign in. The panel stays closed until you open it. If macOS
 requires approval, use **Open Login Items in System Settings** from the panel.
 Turning off **Launch at Login** leaves the app and any running timer active.
 
+On a MacBook Pro with a Touch Bar, Option-click the StillWorking menu bar icon
+to bring the panel to the foreground and show its Touch Bar controls. The bar
+shows the session status and remaining time. Tap the current display mode to
+switch modes, or tap **Stop** to end the timer. When the timer is idle,
+**Start Timer** uses the last successful duration and most recently applied
+display mode.
+
 ## Build and launch locally
 
 Use the full Xcode installation. From the repository root, run:
