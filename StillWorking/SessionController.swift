@@ -20,6 +20,11 @@ protocol SessionPower {
 }
 
 final class SessionController: ObservableObject {
+    enum DurationAdjustment {
+        case increase
+        case decrease
+    }
+
     enum Status: Equatable {
         case inactive
         case active
@@ -32,6 +37,8 @@ final class SessionController: ObservableObject {
         var remainingTime: Duration?
         var displayMode: DisplayMode?
         var error: String?
+
+        var canDecreaseDuration: Bool { remainingTime.map { $0 > .seconds(60) } ?? false }
     }
 
     private struct ActiveSession {
@@ -56,6 +63,9 @@ final class SessionController: ObservableObject {
     private(set) var rememberedSelection: SessionSelection
 
     private static let selectionPreferenceKey = "lastSuccessfulSession"
+    private static let durationPresets = SessionDraft.Preset.allCases
+        .filter { $0 != .custom }
+        .map { Duration.seconds($0.rawValue * 60) }
     private let power: any SessionPower
     private let preferences: UserDefaults
     private let now: () -> ContinuousClock.Instant
@@ -87,6 +97,52 @@ final class SessionController: ObservableObject {
     func replace(_ selection: SessionSelection) {
         guard active != nil else { return }
         applySelection(selection)
+    }
+
+    func adjustDuration(_ adjustment: DurationAdjustment) {
+        guard let active else { return }
+        let currentTime = now()
+        let remaining = currentTime.duration(to: active.deadline)
+        guard remaining > .zero else {
+            finish(.finished)
+            return
+        }
+        let adjusted = adjustedRemainingTime(remaining, by: adjustment)
+        guard adjusted != remaining else {
+            refresh()
+            return
+        }
+        let action = "adjust the timer"
+        guard prepareTimerChange(action: action) else { return }
+        applyProtection(
+            mode: active.protection.mode, timeout: adjusted,
+            deadline: currentTime.advanced(by: adjusted), action: action
+        )
+    }
+
+    private func adjustedRemainingTime(_ remaining: Duration, by adjustment: DurationAdjustment) -> Duration {
+        let first = Duration.seconds(SessionDraft.Preset.quarterHour.rawValue * 60)
+        let last = Duration.seconds(SessionDraft.Preset.twelveHours.rawValue * 60)
+        let minute = Duration.seconds(60)
+        let halfHour = Duration.seconds(1_800)
+        let components = remaining.components
+        let wholeMinutes = components.seconds / 60
+        // A preset remains the current step while its first minute is counting down.
+        let currentStep = .seconds(wholeMinutes * 60)
+            + (components.seconds % 60 == 0 && components.attoseconds == 0 ? .zero : minute)
+
+        switch adjustment {
+        case .increase:
+            if let next = Self.durationPresets.first(where: { $0 > currentStep }) {
+                return next
+            }
+            return max(last, remaining) + halfHour
+        case .decrease:
+            if remaining <= minute { return remaining }
+            if remaining <= first { return max(minute, remaining - minute) }
+            if remaining > last { return max(last, remaining - halfHour) }
+            return Self.durationPresets.last(where: { $0 < currentStep }) ?? first
+        }
     }
 
     func setDisplayMode(_ mode: DisplayMode) {
@@ -130,34 +186,47 @@ final class SessionController: ObservableObject {
 
     private func applySelection(_ selection: SessionSelection) {
         guard SessionSelection.validMinutes.contains(selection.minutes) else { return }
-        guard verifyPowerOrFinish() else { return }
-        if let error = release(unreleasedAssertions) {
-            reportPreparationFailure(error)
-            return
-        }
-
+        let action = "replace the timer"
+        guard prepareTimerChange(action: action) else { return }
         let duration = Duration.seconds(selection.minutes * 60)
-        let deadline = now().advanced(by: duration)
+        if applyProtection(
+            mode: selection.displayMode, timeout: duration, deadline: now().advanced(by: duration), action: action
+        ) {
+            remember(selection)
+        }
+    }
+
+    private func prepareTimerChange(action: String) -> Bool {
+        guard verifyPowerOrFinish() else { return false }
+        if let error = release(unreleasedAssertions) {
+            reportPreparationFailure(error, activeAction: action)
+            return false
+        }
+        return true
+    }
+
+    @discardableResult
+    private func applyProtection(
+        mode: DisplayMode, timeout: Duration, deadline: ContinuousClock.Instant, action: String
+    ) -> Bool {
         let protection: Protection
         do {
-            protection = try acquireProtection(mode: selection.displayMode, timeout: duration)
+            protection = try acquireProtection(mode: mode, timeout: timeout)
         } catch {
-            reportPreparationFailure(error.localizedDescription)
-            return
+            reportPreparationFailure(error.localizedDescription, activeAction: action)
+            return false
         }
 
-        guard verifyPowerOrFinish(releasing: protection.assertions) else { return }
+        guard verifyPowerOrFinish(releasing: protection.assertions) else { return false }
         if let error = release(active?.protection.assertions ?? []) {
             active = nil
-            finish(.inactive, error: "Could not replace the timer. \(error)", releasing: protection.assertions)
-            return
+            finish(.inactive, error: "Could not \(action). \(error)", releasing: protection.assertions)
+            return false
         }
 
         active = ActiveSession(deadline: deadline, protection: protection)
         updateRemainingTime()
-        if active != nil {
-            remember(selection)
-        }
+        return active != nil
     }
 
     private func remember(_ selection: SessionSelection) {
@@ -168,7 +237,7 @@ final class SessionController: ObservableObject {
         )
     }
 
-    private func reportPreparationFailure(_ error: String, activeAction: String = "replace the timer") {
+    private func reportPreparationFailure(_ error: String, activeAction: String) {
         guard let active else {
             setState(.inactive, error: error)
             return

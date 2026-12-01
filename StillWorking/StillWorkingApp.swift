@@ -252,6 +252,8 @@ private final class SessionTouchBar: NSObject {
         identifier: .init("io.github.vitherain.StillWorking.touchBar.display"),
         title: "Display mode", target: self, action: #selector(changeDisplayMode)
     )
+    private lazy var decreaseButton = NSButton(title: "−", target: self, action: #selector(decreaseDuration))
+    private lazy var increaseButton = NSButton(title: "+", target: self, action: #selector(increaseDuration))
 
     init(session: SessionController) {
         self.session = session
@@ -262,8 +264,19 @@ private final class SessionTouchBar: NSObject {
             identifier: .init("io.github.vitherain.StillWorking.touchBar.status")
         )
         statusItem.view = status
-        bar.templateItems = [statusItem, timerButton, displayButton]
-        bar.defaultItemIdentifiers = [statusItem.identifier, timerButton.identifier, displayButton.identifier]
+        let decreaseItem = NSCustomTouchBarItem(
+            identifier: .init("io.github.vitherain.StillWorking.touchBar.decrease")
+        )
+        let increaseItem = NSCustomTouchBarItem(
+            identifier: .init("io.github.vitherain.StillWorking.touchBar.increase")
+        )
+        decreaseButton.setAccessibilityLabel("Decrease remaining time")
+        increaseButton.setAccessibilityLabel("Increase remaining time")
+        decreaseItem.view = decreaseButton
+        increaseItem.view = increaseButton
+        let items: [NSTouchBarItem] = [statusItem, decreaseItem, increaseItem, timerButton, displayButton]
+        bar.templateItems = Set(items)
+        bar.defaultItemIdentifiers = items.map(\.identifier)
         render(session.state)
     }
 
@@ -274,8 +287,12 @@ private final class SessionTouchBar: NSObject {
         status.setAccessibilityLabel(state.error ?? state.accessibleSummary)
         timerButton.title = isActive ? "Stop" : "Start Timer"
         timerButton.action = isActive ? #selector(stop) : #selector(startRemembered)
-        displayButton.title = state.displayMode?.label ?? "Display mode"
+        displayButton.title = state.displayMode.map {
+            $0 == .displayOn ? "Allow Display Sleep" : "Keep Display On"
+        } ?? "Display mode"
         displayButton.isEnabled = isActive
+        decreaseButton.isEnabled = state.canDecreaseDuration
+        increaseButton.isEnabled = isActive
     }
 
     @objc private func startRemembered() {
@@ -289,6 +306,14 @@ private final class SessionTouchBar: NSObject {
     @objc private func changeDisplayMode() {
         guard let mode = session.state.displayMode else { return }
         session.setDisplayMode(mode == .displayOn ? .computerOnly : .displayOn)
+    }
+
+    @objc private func decreaseDuration() {
+        session.adjustDuration(.decrease)
+    }
+
+    @objc private func increaseDuration() {
+        session.adjustDuration(.increase)
     }
 }
 

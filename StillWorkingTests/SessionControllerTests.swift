@@ -1,6 +1,88 @@
 import XCTest
 
 final class SessionControllerTests: XCTestCase {
+    func testTimerAdjustmentStepsFromRemainingTimeAndKeepsProtectionAndSelection() {
+        let preferences = testPreferences()
+        let power = FakePower()
+        let origin = ContinuousClock.now
+        var currentTime = origin
+        let session = SessionController(power: power, preferences: preferences, now: { currentTime })
+        let selection = SessionSelection(minutes: 30, displayMode: .displayOn)
+        session.start(selection)
+        power.requireSystemProtection = true
+
+        currentTime = origin.advanced(by: .seconds(480))
+        session.adjustDuration(.increase)
+        XCTAssertEqual(session.state.remainingTime, .seconds(1_800))
+        XCTAssertEqual(Array(power.timeouts.suffix(2)), [.seconds(1_800), .seconds(1_800)])
+        XCTAssertEqual(session.state.displayMode, .displayOn)
+        XCTAssertEqual(Set(power.owned.values), [.idleSystem, .idleDisplay])
+        XCTAssertFalse(power.lostRequiredSystemProtection)
+
+        currentTime = currentTime.advanced(by: .seconds(2))
+        session.adjustDuration(.increase)
+        XCTAssertEqual(session.state.remainingTime, .seconds(3_600))
+        session.adjustDuration(.decrease)
+        XCTAssertEqual(session.state.remainingTime, .seconds(1_800))
+        XCTAssertEqual(session.rememberedSelection, selection)
+
+        currentTime = currentTime.advanced(by: .seconds(1_800))
+        session.refresh()
+        XCTAssertEqual(session.state.status, .finished)
+        XCTAssertTrue(power.owned.isEmpty)
+    }
+
+    func testTimerAdjustmentStepsBelowTheLowestPresetAndStopsAtOneMinute() {
+        let origin = ContinuousClock.now
+        var currentTime = origin
+        let session = SessionController(power: FakePower(), preferences: testPreferences(), now: { currentTime })
+        session.start(SessionSelection(minutes: 15, displayMode: .computerOnly))
+        currentTime = origin.advanced(by: .seconds(90))
+
+        session.adjustDuration(.decrease)
+        XCTAssertEqual(session.state.remainingTime, .seconds(750))
+        currentTime = currentTime.advanced(by: .seconds(660))
+        session.adjustDuration(.decrease)
+        XCTAssertEqual(session.state.remainingTime, .seconds(60))
+        currentTime = currentTime.advanced(by: .seconds(20))
+        session.adjustDuration(.decrease)
+        XCTAssertEqual(session.state.remainingTime, .seconds(40))
+    }
+
+    func testTimerAdjustmentAddsHalfHoursBeyondTheManualDurationLimit() {
+        let session = SessionController(power: FakePower(), preferences: testPreferences())
+        session.start(SessionSelection(minutes: 12 * 60, displayMode: .computerOnly))
+        session.adjustDuration(.increase)
+        XCTAssertEqual(session.state.roundedSeconds, 45_000)
+        session.adjustDuration(.decrease)
+        XCTAssertEqual(session.state.roundedSeconds, 43_200)
+
+        session.replace(SessionSelection(minutes: 168 * 60, displayMode: .computerOnly))
+        session.adjustDuration(.increase)
+        XCTAssertEqual(session.state.roundedSeconds, 606_600)
+        XCTAssertEqual(session.rememberedSelection.minutes, 168 * 60)
+    }
+
+    func testFailedTimerAdjustmentKeepsTheOriginalDeadline() {
+        let power = FakePower()
+        let origin = ContinuousClock.now
+        var currentTime = origin
+        let session = SessionController(power: power, preferences: testPreferences(), now: { currentTime })
+        session.start()
+        let original = power.owned
+        power.refuse = .idleDisplay
+
+        currentTime = origin.advanced(by: .seconds(480))
+        session.adjustDuration(.increase)
+        XCTAssertEqual(session.state.remainingTime, .seconds(1_320))
+        XCTAssertEqual(power.owned, original)
+        XCTAssertTrue(session.state.error?.contains("adjust") == true)
+
+        currentTime = origin.advanced(by: .seconds(1_800))
+        session.refresh()
+        XCTAssertEqual(session.state.status, .finished)
+    }
+
     func testFailedAcquisitionPreservesTheOriginalTimerWhileProtectionIsValid() {
         let preferences = testPreferences()
         let power = FakePower()

@@ -45,8 +45,13 @@ Turning off **Launch at Login** leaves the app and any running timer active.
 
 On a MacBook Pro with a Touch Bar, Option-click the StillWorking menu bar icon
 to bring the panel to the foreground and show its Touch Bar controls. The bar
-shows the session status and remaining time. Tap the current display mode to
-switch modes, or tap **Stop** to end the timer. When the timer is idle,
+shows the session status and remaining time. Tap **Keep Display On** or
+**Allow Display Sleep** to change the display mode, or tap **Stop** to end the
+timer. Use **+** and **−** to move between presets based on the time remaining,
+rounded up to a whole minute.
+At 15 minutes or less, **−** subtracts a minute down to a minimum of one
+minute. Once you reach 12 hours, **+** adds 30 minutes at a time with no app
+limit. Above 12 hours, **−** subtracts up to 30 minutes. When the timer is idle,
 **Start Timer** uses the last successful duration and most recently applied
 display mode.
 
