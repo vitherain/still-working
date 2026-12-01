@@ -7,8 +7,8 @@ the domain; user-facing wording is specified in the approved implementation plan
 
 **Keep-awake session**:
 A finite period of protection against automatic idle system sleep. Its display
-mode can change during the session. It ends at expiry, early stop, app quit, or
-the battery floor while unplugged.
+mode and remaining time can change during the session. It ends at expiry,
+early stop, app quit, or the battery floor while unplugged.
 _Avoid_: Permanent power setting
 
 **Computer-only mode**:
@@ -25,6 +25,11 @@ session ends early and allows normal sleep behavior.
 **Remaining time**:
 The time left until the end of a keep-awake session, counting actual system sleep
 toward its duration.
+
+**Timer adjustment**:
+Moving the deadline of an active keep-awake session by a step based on its
+remaining time. The session keeps its display mode and the remembered start
+duration.
 
 **Session replacement**:
 Ending the current session in favor of a new one whose full chosen duration
