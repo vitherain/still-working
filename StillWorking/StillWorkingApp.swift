@@ -19,7 +19,7 @@ enum StillWorkingApp {
 @MainActor
 private final class StillWorkingDelegate: NSObject, NSApplicationDelegate {
     private let session = SessionController(power: MacPower(), preferences: .standard)
-    private let settingsPanel = StatusItemPanel()
+    private lazy var settingsPanel = StatusItemPanel(session: session)
     private var statusItem: NSStatusItem?
     private var sessionObserver: AnyCancellable?
     private var refreshTimer: Timer?
@@ -46,7 +46,7 @@ private final class StillWorkingDelegate: NSObject, NSApplicationDelegate {
         sessionObserver = session.$state
             .receive(on: DispatchQueue.main)
             .sink { [weak self] state in
-                self?.renderStatusItem(state)
+                self?.renderSessionState(state)
             }
         NSWorkspace.shared.notificationCenter.addObserver(
             self, selector: #selector(didWake(_:)), name: NSWorkspace.didWakeNotification, object: nil
@@ -85,6 +85,12 @@ private final class StillWorkingDelegate: NSObject, NSApplicationDelegate {
     @objc private func togglePanel(_ button: NSStatusBarButton) {
         let event = NSApp.currentEvent
         let mouseLocation = event?.type == .leftMouseUp ? event?.cgEvent?.unflippedLocation : nil
+        let showTouchBar = event?.modifierFlags.contains(.option) == true
+        if showTouchBar {
+            // Release the panel's non-activating keyboard focus before requesting foreground activation.
+            settingsPanel.dismiss()
+            NSApp.activate(ignoringOtherApps: true)
+        }
         session.refresh()
         settingsPanel.present(relativeTo: button, mouseLocation: mouseLocation, toggling: true)
     }
@@ -107,13 +113,14 @@ private final class StillWorkingDelegate: NSObject, NSApplicationDelegate {
         session.refresh()
     }
 
-    private func renderStatusItem(_ state: SessionController.State) {
+    private func renderSessionState(_ state: SessionController.State) {
         let button = statusItem?.button
         let symbol = state.countdown != nil ? "timer" : state.error == nil ? "moon.zzz" : "exclamationmark.circle"
         button?.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
         button?.title = state.countdown ?? ""
         button?.setAccessibilityValue(state.accessibleSummary)
         settingsPanel.updatePosition()
+        settingsPanel.updateTouchBar(state)
 
         refreshTimer?.invalidate()
         if let remaining = state.remainingTime {
@@ -141,9 +148,12 @@ private final class StillWorkingDelegate: NSObject, NSApplicationDelegate {
 
 @MainActor
 private final class StatusItemPanel: NSPanel, NSWindowDelegate {
+    private let session: SessionController
     private var anchor: (button: NSStatusBarButton, screen: NSScreen, fallback: CGPoint)?
+    private var sessionTouchBar: SessionTouchBar?
 
-    init() {
+    init(session: SessionController) {
+        self.session = session
         super.init(
             contentRect: .zero,
             styleMask: [.titled, .fullSizeContentView, .nonactivatingPanel],
@@ -158,6 +168,16 @@ private final class StatusItemPanel: NSPanel, NSWindowDelegate {
         animationBehavior = .none
         collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary, .transient]
         delegate = self
+    }
+
+    override func makeTouchBar() -> NSTouchBar? {
+        let controls = SessionTouchBar(session: session)
+        sessionTouchBar = controls
+        return controls.bar
+    }
+
+    func updateTouchBar(_ state: SessionController.State) {
+        sessionTouchBar?.render(state)
     }
 
     func present(relativeTo button: NSStatusBarButton, mouseLocation: CGPoint? = nil, toggling: Bool = false) {
@@ -216,6 +236,59 @@ private final class StatusItemPanel: NSPanel, NSWindowDelegate {
         let bounds = window.convertToScreen(button.convert(button.bounds, to: nil))
         guard screen.frame.contains(CGPoint(x: bounds.midX, y: bounds.midY)) else { return nil }
         return CGPoint(x: bounds.midX, y: bounds.minY)
+    }
+}
+
+@MainActor
+private final class SessionTouchBar: NSObject {
+    let bar = NSTouchBar()
+    private let session: SessionController
+    private let status = NSTextField(labelWithString: "")
+    private lazy var timerButton = NSButtonTouchBarItem(
+        identifier: .init("io.github.vitherain.StillWorking.touchBar.timer"),
+        title: "Start Timer", target: self, action: #selector(startRemembered)
+    )
+    private lazy var displayButton = NSButtonTouchBarItem(
+        identifier: .init("io.github.vitherain.StillWorking.touchBar.display"),
+        title: "Display mode", target: self, action: #selector(changeDisplayMode)
+    )
+
+    init(session: SessionController) {
+        self.session = session
+        super.init()
+
+        status.font = .monospacedDigitSystemFont(ofSize: NSFont.systemFontSize, weight: .regular)
+        let statusItem = NSCustomTouchBarItem(
+            identifier: .init("io.github.vitherain.StillWorking.touchBar.status")
+        )
+        statusItem.view = status
+        bar.templateItems = [statusItem, timerButton, displayButton]
+        bar.defaultItemIdentifiers = [statusItem.identifier, timerButton.identifier, displayButton.identifier]
+        render(session.state)
+    }
+
+    func render(_ state: SessionController.State) {
+        let isActive = state.status == .active
+        let statusText = state.countdown.map { "Active \($0)" } ?? state.status.label
+        status.stringValue = state.error == nil ? statusText : "\(statusText) · See panel"
+        status.setAccessibilityLabel(state.error ?? state.accessibleSummary)
+        timerButton.title = isActive ? "Stop" : "Start Timer"
+        timerButton.action = isActive ? #selector(stop) : #selector(startRemembered)
+        displayButton.title = state.displayMode?.label ?? "Display mode"
+        displayButton.isEnabled = isActive
+    }
+
+    @objc private func startRemembered() {
+        session.start(session.rememberedSelection)
+    }
+
+    @objc private func stop() {
+        session.stop()
+    }
+
+    @objc private func changeDisplayMode() {
+        guard let mode = session.state.displayMode else { return }
+        session.setDisplayMode(mode == .displayOn ? .computerOnly : .displayOn)
     }
 }
 
